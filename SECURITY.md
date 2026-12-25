@@ -10,4 +10,4 @@ For modifications covered by the [HSP Personal Noncommercial Contribution Licens
 
 Report the plugin, WordPress, PHP and Amelia versions, a synthetic reproduction, and sanitized error codes. Keep real connection data on the affected site.
 
-The currently tested integration is Amelia 9.9.1. Other versions need compatibility verification. This plugin uses HTTPS, WordPress safe HTTP checks and conditional calendar writes; it does not support insecure HTTP, private network endpoints or bypassing certificate validation.
+The tested Amelia versions are 9.9.1 and 9.12. Other versions need compatibility verification. This plugin uses HTTPS, WordPress safe HTTP checks and conditional calendar writes. It does not support insecure HTTP, private network endpoints or bypassing certificate validation.

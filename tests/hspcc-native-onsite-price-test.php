@@ -1,6 +1,6 @@
 <?php
 /**
- * Optional Amelia 9.9.1 contract fixture. No WordPress bootstrap or paid code is bundled.
+ * Optional installed-Amelia contract fixture. No WordPress bootstrap or paid code is bundled.
  * Set HSPCC_AMELIA_PATH to an existing, separately installed Amelia plugin directory.
  * Native pricing, request-payment validation, entities and payment creation run;
  * only settings storage, the payment repository and WordPress hooks are synthetic.
@@ -19,14 +19,14 @@ if ($nativePath === false || !is_dir($nativePath)
     throw new RuntimeException('HSPCC_AMELIA_PATH must identify an installed Amelia plugin with its autoloader.');
 }
 $versionSource = file_get_contents($nativePath . '/ameliabooking.php');
-if (!is_string($versionSource) || !preg_match('/Version:\s*9\.9\.1\s/', $versionSource)) {
-    throw new RuntimeException('Native onsite pricing fixture requires reviewed Amelia 9.9.1.');
+if (!is_string($versionSource) || !preg_match('/Version:\s*(9\.9\.1|9\.12)\s/', $versionSource, $version)) {
+    throw new RuntimeException('Native onsite pricing fixture requires Amelia 9.9.1 or 9.12.');
 }
 if (defined('ABSPATH') || function_exists('get_option') || function_exists('apply_filters')) {
     throw new RuntimeException('Run this isolated fixture without WordPress or another fixture loaded.');
 }
 define('ABSPATH', __DIR__ . '/');
-define('AMELIA_VERSION', '9.9.1');
+define('AMELIA_VERSION', $version[1]);
 // Keep optional vendor auto-instrumentation inert in this isolated CLI process.
 putenv('OTEL_SDK_DISABLED=true');
 putenv('OTEL_PHP_AUTOLOAD_ENABLED=false');
@@ -68,10 +68,13 @@ class HSPCCNativePriceSettings implements SettingsStorageInterface {
     public function getAllSettings() { return $this->settings; }
     public function getAllSettingsCategorized() { return $this->settings; }
     public function getFrontendSettings() { return []; }
-    public function getBackendSettings() { return []; }
+    public function getBackendSettings(): array { return []; }
+    public function getPersistedCategorySetting(string $settingCategoryKey, string $settingKey): ?array {
+        return $this->getSetting($settingCategoryKey, $settingKey);
+    }
     public function setSetting($group, $key, $value) { throw new RuntimeException('No settings writes.'); }
     public function setCategorySettings($group, $value) { throw new RuntimeException('No settings writes.'); }
-    public function setAllSettings($value) { throw new RuntimeException('No settings writes.'); }
+    public function setAllSettings($value): bool { throw new RuntimeException('No settings writes.'); }
 }
 
 /** Native payment entities are retained in memory; this is not a DB adapter. */
@@ -171,4 +174,4 @@ $check(count($repository->rows) === 1 && $repository->reads === 1, 'Only one in-
 $beforePaymentHooks = array_values(array_filter($GLOBALS['hspcc_native_price_hooks'], static fn($hook) => $hook[0] === 'amelia_before_payment'));
 $check(count($beforePaymentHooks) === 1 && (float)$beforePaymentHooks[0][2][0] === 144.0, 'Native payment hook must receive the canonical payable total.');
 
-echo "native-onsite-price: {$checks} checks passed (real Amelia 9.9.1 pricing/validation; synthetic settings/repository; no DB, bootstrap, mail, gateway or calendar).\n";
+echo "native-onsite-price: {$checks} checks passed (real Amelia " . AMELIA_VERSION . " pricing/validation; synthetic settings/repository; no DB, bootstrap, mail, gateway or calendar).\n";

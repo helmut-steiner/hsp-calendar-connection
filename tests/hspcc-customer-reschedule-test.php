@@ -4,9 +4,9 @@ namespace {
     $nativePath = getenv('HSPCC_AMELIA_PATH');
     if (!$nativePath) { echo "SKIP: native customer reschedule needs HSPCC_AMELIA_PATH; no paid dependency is bundled.\n"; exit; }
     $nativeVersionSource = file_get_contents(rtrim($nativePath, '/\\') . '/ameliabooking.php');
-    if (!preg_match('/Version:\s*9\.9\.1\s/', $nativeVersionSource)) { throw new \RuntimeException('Fixture requires reviewed Amelia 9.9.1.'); }
+    if (!preg_match('/Version:\s*(9\.9\.1|9\.12)\s/', $nativeVersionSource, $version)) { throw new \RuntimeException('Fixture requires Amelia 9.9.1 or 9.12.'); }
     define('ABSPATH', __DIR__ . '/');
-    define('AMELIA_VERSION', ($argv[1] ?? '') === 'future-version' ? '9.9.2' : '9.9.1');
+    define('AMELIA_VERSION', ($argv[1] ?? '') === 'future-version' ? '9.12.1' : $version[1]);
     $reporting = error_reporting(E_ALL & ~E_DEPRECATED);
     require rtrim($nativePath, '/\\') . '/vendor/autoload.php';
     class_exists('AmeliaVendor\\Firebase\\JWT\\JWT'); // Reviewed vendor's PHP 8.4 declarations.
@@ -22,10 +22,13 @@ namespace AmeliaBooking\Infrastructure\WP\SettingsService {
         public function getAllSettings() { return self::$data; }
         public function getAllSettingsCategorized() { return self::$data; }
         public function getFrontendSettings() { return []; }
-        public function getBackendSettings() { return []; }
+        public function getBackendSettings(): array { return []; }
+        public function getPersistedCategorySetting(string $settingCategoryKey, string $settingKey): ?array {
+            return $this->getSetting($settingCategoryKey, $settingKey);
+        }
         public function setSetting($g, $k, $v) { throw new \RuntimeException('No settings writes in fixture.'); }
         public function setCategorySettings($g, $v) { throw new \RuntimeException('No settings writes in fixture.'); }
-        public function setAllSettings($v) { throw new \RuntimeException('No settings writes in fixture.'); }
+        public function setAllSettings($v): bool { throw new \RuntimeException('No settings writes in fixture.'); }
     }
 }
 namespace {
@@ -63,6 +66,9 @@ namespace {
             return isset($this->rows[$id]) ? new NativeFixtureRow($this->rows[$id]) : null;
         }
         public function getByEmail($email, ...$unused) { return $email === 'fixture@example.test' ? $this->user : null; }
+        public function findById(int $id, bool $setPassword = false, bool $setUsedTokens = false): ?AbstractUser {
+            return $this->user && $this->user->getId()->getValue() === $id ? $this->user : null;
+        }
         public function getFiltered($criteria) {
             if ($this->fail) { throw new RuntimeException('Synthetic DB error.'); }
             $this->queries[] = $criteria;
@@ -131,7 +137,7 @@ namespace {
         $user->setId(new Id(42));
         $user->setPassword(Password::createFromHashedPassword('synthetic-existing-hash'));
         $request = new NativeFixtureRequest();
-        $request->token = JWT::encode(['email' => 'fixture@example.test', 'wp' => 3, 'exp' => time() + 3600], SettingsStorage::$data['roles']['customerCabinet']['headerJwtSecret'], 'HS256');
+        $request->token = JWT::encode(['id' => 42, 'email' => 'fixture@example.test', 'wp' => 3, 'exp' => time() + 3600], SettingsStorage::$data['roles']['customerCabinet']['headerJwtSecret'], 'HS256');
         $booking = ['id' => 51, 'appointmentId' => 11, 'customerId' => 42, 'status' => 'approved', 'persons' => 1, 'duration' => 1800, 'extras' => []];
         $appointment = ['id' => 11, 'providerId' => 1, 'serviceId' => 1, 'locationId' => 1, 'status' => 'approved',
             'bookingStart' => '2026-11-04 09:00:00', 'bookingEnd' => '2026-11-04 09:30:00', 'bookings' => [$booking]];
@@ -186,7 +192,7 @@ namespace {
         } finally { $_SERVER=$savedServer; $_GET=$savedGet; $_POST=$savedPost; }
     }
     [$container,$request,$user,$bookingRepo,$appointmentRepo,$appointment,$booking] = native_reset();
-    if (AMELIA_VERSION !== '9.9.1') {
+    if (($argv[1] ?? '') === 'future-version') {
         native_refuses(static fn() => native_move($appointment,$booking), 'unreviewed version fails closed');
         [$container,$request,$user,$bookingRepo,$appointmentRepo,$appointment,$booking] = native_paid_reset();
         native_refuses(static fn() => native_move($appointment,$booking), 'unreviewed paid version fails closed');
@@ -227,7 +233,7 @@ namespace {
         switch ($case) {
             case 'missing-token': $request->token = ''; break;
             case 'tampered-token': $request->token .= 'x'; break;
-            case 'expired-token': $request->token = JWT::encode(['email'=>'fixture@example.test','wp'=>3,'exp'=>time()-3600],SettingsStorage::$data['roles']['customerCabinet']['headerJwtSecret'],'HS256'); break;
+            case 'expired-token': $request->token = JWT::encode(['id'=>42,'email'=>'fixture@example.test','wp'=>3,'exp'=>time()-3600],SettingsStorage::$data['roles']['customerCabinet']['headerJwtSecret'],'HS256'); break;
             case 'wrong-customer': $user->setId(new Id(43)); break;
             case 'missing-password': $user->setPassword(null); break;
             case 'admin': $user->role = 'admin'; $container['logged.in.user'] = $user; break;
@@ -284,6 +290,18 @@ namespace {
     native_check(HSPCC_Busy_Time::$calls === [[1,strtotime('2026-11-04 10:00:00 UTC'),strtotime('2026-11-04 11:15:00 UTC'),true]], 'paid onsite native JSON/JWT move uses fresh full duration plus buffer');
     native_check($paymentRepo->queries === [[51,'customerBookingId']], 'payment relationship read by canonical native booking relation');
     native_check([$appointmentRepo->rows,$bookingRepo->rows,$paymentRepo->targets] === $beforePaid, 'guard preserves native paid base price, tax, payment amount/status and all storage');
+    foreach (['native_reset', 'native_paid_reset'] as $reset) {
+        foreach (['booking', 'child'] as $source) {
+            [$container,$request,$user,$bookingRepo,$appointmentRepo,$appointment,$booking] = $reset();
+            if ($source === 'booking') {
+                $bookingRepo->rows[51]['bookedById'] = 43;
+            } else {
+                $appointmentRepo->rows[11]['bookings'][0]['bookedById'] = 43;
+            }
+            native_refuses(static fn() => native_move($appointment,$booking), 'separate booker on ' . $source);
+            native_check(HSPCC_Busy_Time::$calls === [], 'third-party move refused before calendar');
+        }
+    }
     foreach (['online','missing-payment','multiple-payments','payment-owner','package-payment','parent-payment','wc-payment','online-transaction','payment-link','refunded','invalid-amount','price-change','booking-coupon','booking-package','booking-extra','booking-duration','payment-failure','busy','feed-failure'] as $case) {
         [$container,$request,$user,$bookingRepo,$appointmentRepo,$appointment,$booking,$paymentRepo] = native_paid_reset();
         switch ($case) {

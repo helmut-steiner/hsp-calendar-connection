@@ -3,7 +3,7 @@ Tags: caldav, calendar, appointments, amelia
 Requires at least: 7.1.4
 Tested up to: 7.1.4
 Requires PHP: 8.4
-Stable tag: 0.5.7
+Stable tag: 0.5.8
 License: HSP Personal Noncommercial Contribution License 1.0
 License URI: https://github.com/helmut-steiner/hsp-calendar-connection/blob/main/LICENSE
 
@@ -15,11 +15,11 @@ Choose an employee by name from the dropdown, connect their HTTPS CalDAV account
 
 Each employee has separate credentials, routing, health, feature controls and managed-event identifiers. Employees may share a destination without sharing event ownership. A write calendar may also be a busy source; that employee's owned entries are excluded while manual conflicts and other employees' entries remain busy.
 
-Amelia retains services, working hours, bookings and notifications. This is a separate integration plugin, not a native Amelia calendar connector. Amelia 9.9.1 and its prefixed Sabre VObject classes are required; neither Amelia nor vendor dependencies are bundled.
+Amelia retains services, working hours, bookings and notifications. This is a separate integration plugin, not a native Amelia calendar connector. Use Amelia 9.9.1 or 9.12 with its prefixed Sabre VObject classes. Only these exact versions are supported. Install Amelia separately.
 
 WordPress 7.1.4 or later and PHP 8.4 or later are required. Enable DOM/XML, mbstring and either Sodium or OpenSSL AES-256-GCM. Use an HTTPS DNS hostname; IPv6 literal addresses are not supported.
 
-The validated guard scope includes free fixed appointments/free selected extras and Amelia 9.9.1 fixed paid frontend appointments with one person, capacity one and native on-site payment. Native Amelia retains price/tax/payment calculations. Customer-panel time changes require the authenticated owner's own single approved/pending capacity-one booking, unchanged targets and no merge. Paid moves additionally require an unchanged fixed base price and one canonical on-site payment with no package/parent/WooCommerce/online association. Native authentication, canonical membership and fresh CalDAV checks are required. Paid extras, coupons, deposits, custom durations/pricing, online payments/callbacks, recurring/package/cart and other single-booking reassignment remain outside scope. Other paid backend creation/update/status paths are refused; cancellation remains possible during calendar failures. These paths fail closed on unreviewed Amelia versions. Each new employee connection starts disabled.
+On both supported versions, the plugin checks free appointments of fixed duration with optional free extras. Paid frontend appointments require a fixed duration and price, one person, capacity one and native on-site payment. Native Amelia retains price/tax/payment calculations. Authenticated customers can change only the date or time of their own single approved or pending booking in a service with capacity one. The service, employee and location must stay the same. Bookings for someone else and merges into another appointment are excluded. Paid moves additionally require an unchanged fixed base price and one canonical on-site payment with no package/parent/WooCommerce/online association. Native authentication, canonical membership and fresh CalDAV checks are required. Paid extras, coupons, deposits, custom durations/pricing, online payments/callbacks, recurring/package/cart and other single-booking reassignment remain outside scope. Other paid backend creation/update/status paths are refused; cancellation remains possible during calendar failures. These paths fail closed on unreviewed Amelia versions. Each new employee connection starts disabled.
 
 Adding a paid booking to an existing parent appointment remains refused, including reuse of a parent with closed historical children. New on-site appointments and the proven same-parent customer time-change path are covered; other paid rebooking paths need separate review.
 
@@ -27,9 +27,9 @@ Public GitHub Releases integrate with native WordPress update checks and plugin 
 
 == Installation ==
 
-Install version 0.5.7 manually. It requires current HSP option names, busySelected routing, version-2 queue records and s2:/o2: encrypted credentials, or a fresh installation. Old option/configuration/password imports have been removed. Installing 0.5.4 alone did not convert old encrypted passwords; finish conversion before replacing it. Retain a private options backup and the previous ZIP for recovery. Keep only one active copy.
+Install version 0.5.8 manually. It requires current HSP option names, busySelected routing, version-2 queue records and s2:/o2: encrypted credentials, or a fresh installation. Old option/configuration/password imports have been removed. Installing 0.5.4 alone did not convert old encrypted passwords; finish conversion before replacing it. Retain a private options backup and the previous ZIP for recovery. Keep only one active copy.
 
-1. Install and activate HSP Calendar Connection alongside Amelia 9.9.1.
+1. Install and activate HSP Calendar Connection alongside Amelia 9.9.1 or 9.12.
 2. Open Settings > HSP Calendar Connection as an administrator.
 3. Choose the named Amelia employee from the dropdown, then privately save their HTTPS CalDAV address and account credentials. Create employees in Amelia first.
 4. In Connection settings, save the connection and discover calendars. Then use Calendar routing to select busy sources, optionally one write destination, and the fallback timezone.
@@ -76,6 +76,17 @@ The Original Project is https://github.com/helmut-steiner/hsp-calendar-connectio
 For commercial permission or a private delivery method, open a non-sensitive contact request for Helmut Steiner at https://github.com/helmut-steiner/hsp-calendar-connection/issues. Do not disclose vulnerability details, credentials or private calendar/customer data there. Follow the included SECURITY.md and section 4 of LICENSE. When safe delivery is unavailable, retain a dated record and submission-ready copy, check documented contact locations at least every 30 days and deliver within 14 days after safe delivery becomes known or would be learned through those checks.
 
 == Changelog ==
+
+= 0.5.8 =
+* Add support for Amelia 9.12 alongside 9.9.1 for individual appointments of fixed duration. Paid frontend bookings still require a fixed price, capacity one and on-site payment.
+* Allow authenticated customers to change only the date or time of their own single booking. Keep the same service, employee and location. Exclude bookings made for someone else.
+* Keep busy-time blocking active during connection checks and retain calendar selections when discovery returns incomplete results.
+* Allow password replacement for the same account during a pending write test. Require a new test after cleanup.
+* Retry missed queue entries from a separate recovery record and check all tracked appointments before changing accounts or destinations.
+* Stop automatic conflict recovery when a managed event contains unexpected fields such as a location or URL.
+* Read employee blocking settings once per availability display and check them again when saving appointments.
+* Require POST for calendar administration actions and add WordPress integration tests for permissions, nonces and employee lookups.
+* Update the compatibility notice in all 12 translations.
 
 = 0.5.7 =
 * Require WordPress 7.1.4 or later and PHP 8.4 or later. Report these requirements in WordPress update and plugin details screens.
@@ -140,6 +151,9 @@ For commercial permission or a private delivery method, open a non-sensitive con
 * Private encrypted credential setup and calendar discovery.
 
 == Upgrade Notice ==
+
+= 0.5.8 =
+Use Amelia 9.9.1 or 9.12. Customers can reschedule only their own bookings. Paid appointments require on-site payment. If a calendar is missing, restore access and repeat discovery. Check Connection status for pending recovery.
 
 = 0.5.7 =
 Update WordPress to 7.1.4 or later and PHP to 8.4 or later before installing this version.

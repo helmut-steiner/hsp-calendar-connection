@@ -1,5 +1,5 @@
 msgid ""
-msgstr "Project-Id-Version: HSP Calendar Connection 0.5.6\nReport-Msgid-Bugs-To: https://github.com/helmut-steiner/hsp-calendar-connection/issues\nPOT-Creation-Date: 2026-11-05 12:00+0100\nPO-Revision-Date: 2026-11-05 12:00+0100\nLanguage: ja\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\nX-Domain: hsp-calendar-connection\n"
+msgstr "Project-Id-Version: HSP Calendar Connection 0.5.8\nReport-Msgid-Bugs-To: https://github.com/helmut-steiner/hsp-calendar-connection/issues\nPOT-Creation-Date: 2026-11-05 12:00+0100\nPO-Revision-Date: 2026-11-05 12:00+0100\nLanguage: ja\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\nX-Domain: hsp-calendar-connection\n"
 
 #: hsp-calendar-connection.php:1530
 msgid "(free/busy access unavailable)"
@@ -298,6 +298,14 @@ msgstr "従業員を表示"
 msgid "Some appointment entries need attention. Saved jobs are retained for recovery."
 msgstr "対応が必要な予約があります。保存済みの処理は復旧用に保持されます。"
 
+#: hsp-calendar-connection.php:1699
+msgid "Some appointments could not be queued. Automatic recovery is pending."
+msgstr "一部の予約をキューに追加できませんでした。自動復旧を待っています。"
+
+#: hsp-calendar-connection.php:1545
+msgid "Some selected calendars are unavailable. Your choices are saved. Check access and discover calendars again."
+msgstr "選択したカレンダーの一部を利用できません。選択内容は保存されています。アクセス権を確認し、カレンダーを再検索してください。"
+
 #: hsp-calendar-connection.php:1586
 msgid "Store Amelia appointments in the selected destination"
 msgstr "選択した保存先に Amelia の予約を保存する"
@@ -306,9 +314,9 @@ msgstr "選択した保存先に Amelia の予約を保存する"
 msgid "Store Amelia bookings in"
 msgstr "Amelia の予約の保存先"
 
-#: hsp-calendar-connection.php:1605
-msgid "Supported on Amelia 9.9.1: individual fixed-duration free appointments and capacity-one fixed-price appointments with on-site payment. Customer rescheduling requires the same service, employee and location. Online payments, packages, recurring appointments and other reassignment flows are not supported."
-msgstr "Amelia 9.9.1 での対応範囲：時間固定の無料の個別予約、および定員 1 名・固定料金・現地払いの予約。お客様による予約日時の変更では、サービス、従業員、場所が同じである必要があります。オンライン決済、パッケージ、定期予約、その他の割り当て変更には対応していません。"
+#: hsp-calendar-connection.php:1714
+msgid "With Amelia 9.9.1 and 9.12, this plugin supports individual appointments of fixed duration, either free or at a fixed price payable on site. Customers can reschedule only their own booking with the same service, employee and location. Bookings for others, online payments, packages, recurring appointments and reassignments are unsupported."
+msgstr "Amelia 9.9.1 と 9.12 では、このプラグインは所要時間が固定の個人予約に対応しています。無料の予約と、料金が固定で現地払いの予約が対象です。お客様が日時を変更できるのはご自身の予約のみで、サービス、担当者、場所は変更できません。代理予約、オンライン決済、パッケージ、定期予約、担当の再割り当てには対応していません。"
 
 #: hsp-calendar-connection.php:1430
 msgid "Temporary event cleanup completed. Successful create/update verification now permits appointment storage."
@@ -381,6 +389,10 @@ msgstr "書き込みテストを完了できませんでした。一時的なテ
 #: hsp-calendar-connection.php:1555
 msgid "The write test creates and updates a temporary event containing no customer details. Remove it to finish verification."
 msgstr "書き込みテストでは、お客様の情報を含まない一時的な予定を作成・更新します。確認を完了するには削除してください。"
+
+#: hsp-calendar-connection.php:1662
+msgid "These counts cover only the first 1,000 entries across all employees."
+msgstr "この集計は全従業員を合わせた最初の1,000件のみが対象です。"
 
 #: hsp-calendar-connection.php:1419
 msgid "This login does not have write access to the chosen booking calendar."

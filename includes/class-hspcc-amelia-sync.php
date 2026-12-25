@@ -1,6 +1,6 @@
 <?php
 /**
- * Amelia 9.9.1 lifecycle observer and canonical, customer-free calendar snapshot.
+ * Amelia lifecycle observer and canonical, customer-free calendar snapshot.
  * Hooks collect integer identifiers only. Shutdown enqueues; it never drains the
  * outbox or makes an HTTP request. A later cron request must read snapshot().
  * Some native hooks run before COMMIT, so hook payloads are never event content.

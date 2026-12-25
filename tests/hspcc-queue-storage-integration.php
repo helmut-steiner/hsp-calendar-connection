@@ -139,6 +139,27 @@ same('conflict', state()['errorCode'], 'recomputed actual projection detects sta
 ok(is_array(state()['intent']), 'external conflict retains unresolved intent for manual review');
 same(1, HSPCC_Sync_Queue::summary()['conflicts'], 'actual recovery conflict visible in aggregate');
 
+foreach (['LOCATION:Other room', 'URL:https://example.test/appointment', 'X-MY-NOTE:Retain this note'] as $field) {
+    integration_reset();
+    successful();
+    $path = array_key_first($remote);
+    $remote[$path]['body'] = str_replace('END:VEVENT', $field . "\r\nEND:VEVENT", $remote[$path]['body']);
+    $remote[$path]['etag'] = '"externally-edited"';
+    $edited = $remote;
+    HSPCC_Amelia_Sync::$native[11] = native(11, 3600);
+    HSPCC_Sync_Queue::enqueue(11);
+    same(1, run_worker()['failed'], 'first reschedule hits ETag conflict');
+    same('conflict', state()['errorCode'], 'precondition failure classified as conflict');
+    HSPCC_Sync_Queue::enqueue(11);
+    same(1, run_worker()['failed'], 'a retry cannot adopt extra fields as the old projection');
+    unset(HSPCC_Amelia_Sync::$native[11]);
+    HSPCC_Sync_Queue::enqueue(11, true);
+    same(1, run_worker()['failed'], 'cancellation cannot delete the edited event');
+    same(['PUT', 'PUT', 'GET', 'GET', 'GET'], methods(), 'reconciliation after a conflict is read-only');
+    same($edited, $remote, 'manual additions and ETag survive all retries');
+    same('conflict', state()['errorCode'], 'conflict visible until reconciled');
+}
+
 function scoped_native_snapshot() {
     HSPCC_Amelia_Sync::$hook = static function ($id) {
         $native = HSPCC_Amelia_Sync::$native[$id] ?? null;

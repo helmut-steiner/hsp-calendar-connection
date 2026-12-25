@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.8
+
+- Add support for Amelia 9.12 alongside 9.9.1 for individual appointments of fixed duration. Paid frontend bookings still require a fixed price, capacity one and on-site payment.
+- Allow authenticated customers to change only the date or time of their own single booking. Keep the same service, employee and location. Exclude bookings made for someone else.
+- Keep busy-time blocking active during connection checks and retain calendar selections when discovery returns incomplete results.
+- Allow password replacement for the same account during a pending write test. Require a new test after cleanup.
+- Retry missed queue entries from a separate recovery record and check all tracked appointments before changing accounts or destinations.
+- Stop automatic conflict recovery when a managed event contains unexpected fields such as a location or URL.
+- Read employee blocking settings once per availability display and check them again when saving appointments.
+- Require POST for calendar administration actions and add WordPress integration tests for permissions, nonces and employee lookups.
+- Update the compatibility notice in all 12 translations.
+
 ## 0.5.7
 
 - Require WordPress 7.1.4 or later and PHP 8.4 or later. Report these requirements in the native WordPress updater and plugin details.

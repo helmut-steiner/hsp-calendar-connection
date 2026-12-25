@@ -97,7 +97,7 @@ class SyntheticWpdb {
         [$sql, $args] = $query;
         $prefix = substr(str_replace(['\\_', '\\%'], ['_', '%'], $args[0]), 0, -1);
         if (!str_starts_with($sql, 'SELECT option_name FROM synthetic_options WHERE option_name LIKE %s') ||
-            !preg_match('/^hspcc_queue_(?:dirty_|state_(?:[1-9][0-9]*_employee_)?)$/D', $prefix) || $args[2] > 1001) {
+            !preg_match('/^hspcc_queue_(?:dirty_|recheck_|state_(?:[1-9][0-9]*_employee_)?)$/D', $prefix) || $args[2] > 1001) {
             throw new RuntimeException('Non-scoped option read.');
         }
         if ($prefix === $this->scanFailurePrefix) { return null; }

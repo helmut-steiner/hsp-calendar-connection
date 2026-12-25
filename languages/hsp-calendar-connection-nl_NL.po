@@ -1,5 +1,5 @@
 msgid ""
-msgstr "Project-Id-Version: HSP Calendar Connection 0.5.6\nReport-Msgid-Bugs-To: https://github.com/helmut-steiner/hsp-calendar-connection/issues\nPOT-Creation-Date: 2026-11-05 12:00+0100\nPO-Revision-Date: 2026-11-05 12:00+0100\nLanguage: nl_NL\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=(n != 1);\nX-Domain: hsp-calendar-connection\n"
+msgstr "Project-Id-Version: HSP Calendar Connection 0.5.8\nReport-Msgid-Bugs-To: https://github.com/helmut-steiner/hsp-calendar-connection/issues\nPOT-Creation-Date: 2026-11-05 12:00+0100\nPO-Revision-Date: 2026-11-05 12:00+0100\nLanguage: nl_NL\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=(n != 1);\nX-Domain: hsp-calendar-connection\n"
 
 #: hsp-calendar-connection.php:1530
 msgid "(free/busy access unavailable)"
@@ -298,6 +298,14 @@ msgstr "Medewerker tonen"
 msgid "Some appointment entries need attention. Saved jobs are retained for recovery."
 msgstr "Sommige afspraken hebben aandacht nodig. Opgeslagen taken blijven bewaard voor herstel."
 
+#: hsp-calendar-connection.php:1699
+msgid "Some appointments could not be queued. Automatic recovery is pending."
+msgstr "Sommige afspraken konden niet aan de wachtrij worden toegevoegd. Het automatische herstel staat nog in de wacht."
+
+#: hsp-calendar-connection.php:1545
+msgid "Some selected calendars are unavailable. Your choices are saved. Check access and discover calendars again."
+msgstr "Sommige geselecteerde agenda’s zijn niet beschikbaar. Uw keuzes zijn opgeslagen. Controleer de toegangsrechten en zoek opnieuw naar agenda’s."
+
 #: hsp-calendar-connection.php:1586
 msgid "Store Amelia appointments in the selected destination"
 msgstr "Amelia-afspraken opslaan in de geselecteerde bestemming"
@@ -306,9 +314,9 @@ msgstr "Amelia-afspraken opslaan in de geselecteerde bestemming"
 msgid "Store Amelia bookings in"
 msgstr "Amelia-boekingen opslaan in"
 
-#: hsp-calendar-connection.php:1605
-msgid "Supported on Amelia 9.9.1: individual fixed-duration free appointments and capacity-one fixed-price appointments with on-site payment. Customer rescheduling requires the same service, employee and location. Online payments, packages, recurring appointments and other reassignment flows are not supported."
-msgstr "Ondersteund in Amelia 9.9.1: individuele gratis afspraken met een vaste duur en afspraken voor één persoon met een vaste prijs en betaling ter plaatse. Bij het verzetten door de klant moeten de dienst, medewerker en locatie hetzelfde blijven. Online betalingen, pakketten, terugkerende afspraken en andere vormen van opnieuw toewijzen worden niet ondersteund."
+#: hsp-calendar-connection.php:1714
+msgid "With Amelia 9.9.1 and 9.12, this plugin supports individual appointments of fixed duration, either free or at a fixed price payable on site. Customers can reschedule only their own booking with the same service, employee and location. Bookings for others, online payments, packages, recurring appointments and reassignments are unsupported."
+msgstr "Met Amelia 9.9.1 en 9.12 ondersteunt deze plugin individuele afspraken van vaste duur, gratis of tegen een vaste prijs met betaling ter plaatse. Klanten kunnen alleen hun eigen afspraak verzetten. De dienst, medewerker en locatie moeten gelijk blijven. Boekingen voor anderen, online betalingen, pakketten, terugkerende afspraken en wijzigingen in de toewijzing worden niet ondersteund."
 
 #: hsp-calendar-connection.php:1430
 msgid "Temporary event cleanup completed. Successful create/update verification now permits appointment storage."
@@ -381,6 +389,10 @@ msgstr "De schrijftest kon niet worden voltooid. Als er nog een tijdelijke test 
 #: hsp-calendar-connection.php:1555
 msgid "The write test creates and updates a temporary event containing no customer details. Remove it to finish verification."
 msgstr "De schrijftest maakt een tijdelijke afspraak aan en werkt die bij, zonder klantgegevens. Verwijder deze afspraak om de controle te voltooien."
+
+#: hsp-calendar-connection.php:1662
+msgid "These counts cover only the first 1,000 entries across all employees."
+msgstr "Deze aantallen omvatten alleen de eerste 1.000 vermeldingen van alle medewerkers samen."
 
 #: hsp-calendar-connection.php:1419
 msgid "This login does not have write access to the chosen booking calendar."

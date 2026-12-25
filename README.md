@@ -1,6 +1,6 @@
 # HSP Calendar Connection
 
-Version 0.5.7. Private CalDAV busy-time checks and Amelia appointment writeback, with one connection per employee.
+Version 0.5.8. Private CalDAV busy-time checks and Amelia appointment writeback, with one connection per employee.
 
 HSP Calendar Connection is a separate WordPress plugin. Amelia remains responsible for services, appointments, working hours and notifications. The plugin does not provide appointment availability or replace Amelia's booking interface.
 
@@ -8,7 +8,7 @@ HSP Calendar Connection is a separate WordPress plugin. Amelia remains responsib
 
 - WordPress 7.1.4 or later with PHP 8.4 or later and normal WordPress HTTP/cron support.
 - PHP DOM/XML and mbstring, plus Sodium or OpenSSL with AES-256-GCM for authenticated credential encryption.
-- Amelia 9.9.1, whose hooks, native repositories and prefixed Sabre VObject classes are the currently validated integration surface.
+- Amelia 9.9.1 or 9.12, including its native repositories and prefixed Sabre VObject classes. Only these exact versions are supported.
 - An HTTPS CalDAV server/account that permits discovery and reading all selected busy calendars, plus reading/creating/updating/deleting resources in the selected write calendar.
 - A functioning WordPress database with MySQL/MariaDB advisory-lock support for durable write processing.
 
@@ -29,6 +29,8 @@ The destination may also be a busy source. The plugin excludes that employee's m
 
 Selecting an employee in the administrator screen does not change runtime routing. Availability requests and appointment hooks use the native appointment employee; workers use the durable job owner, including after a native appointment has been deleted. An unconfigured employee retains Amelia's normal behavior.
 
+Saving runtime settings keeps an existing busy guard active while testing the connection and after a failed test if you still requested blocking. Explicitly clearing a checkbox disables that feature even during an outage. Discovery refreshes the inventory and retains your selected calendar identifiers. If a selected busy source disappears, affected availability stays unavailable. If the destination disappears, calendar writes pause. Restore access and repeat discovery to resume with the same calendars. Only save different routing choices if you intend to change the selection.
+
 ## Connection safety
 
 Requests use TLS verification, stay on the configured HTTPS origin and follow no redirects. Explicit HTTPS ports are restricted to that same origin through a scoped port filter. Standard WordPress safe-HTTP protection still blocks private/reserved DNS destinations; the plugin does not bypass it.
@@ -40,6 +42,8 @@ Changing an employee's CalDAV address or account is blocked while that connectio
 Credentials use authenticated encryption tied to WordPress salts. A blank password preserves an existing secret only on the same origin; a different origin requires explicit password entry. Password rotation keeps calendar routing but disables writing and invalidates its proof: repeat the write test and cleanup before enabling it again. Salt rotation or moving options to different salts requires password re-entry. Keep connection options and credentials out of Git, exports and support logs.
 
 The write proof must match the current employee connection and destination. An absent or unbound proof requires testing before writing can be enabled. Employee-one storage and owned-resource identifiers remain unchanged; never copy its settings into another employee's connection or discard tracked state.
+
+If a password expires during a temporary write test, enter a replacement for the same employee, server and account. The plugin checks read access to the original destination before accepting it. Discover calendars again if necessary, remove the pending test event, then complete a fresh write test and cleanup before re-enabling writing.
 
 ## Busy-time checks
 
@@ -55,15 +59,19 @@ Events contain service/reference, UTC times and status. They contain no customer
 
 A durable technical intent is saved before each write. Read-only recovery verifies ownership and recomputes the event projection hash before accepting an attempted or previously acknowledged version. This preserves cancellation/rescheduling recovery when a successful response was lost. Other conflicts remain pending for review.
 
+An externally added location, URL or other unexpected event field blocks automatic conflict recovery. Review the external changes and keep any details you need before restoring the managed event. The server may supply standard creation and modification timestamps.
+
 WordPress cron retries pending work for all writing-enabled employees under a shared appointment advisory lock and owner-specific state. An appointment moved to another connected employee is created in the new destination only after any old owned event or uncertain write has been reconciled. A disabled or unavailable old connection can leave this transfer pending for review. This queue protection does not expand the native booking flows listed below.
 
 Review the selected employee's connection/queue health when a calendar is unavailable. Ambiguous ownership or unreadable global queue state can block connection changes until reviewed. Deactivation removes scheduled hooks but preserves credentials, jobs and mappings for recovery; do not remove state to hide unresolved writes.
 
+The routing page displays a bounded summary. Account and destination changes check all pages for unresolved ownership. When the initial queue marker cannot be saved, the plugin attempts to record the appointment and employee IDs separately for a later cron run. Connection status indicates pending recovery. The worker restores tracking before reading current Amelia data. If WordPress cannot persist either record, reconcile affected appointments manually after storage recovers.
+
 ## Supported scope
 
-The validated busy-time guard scope includes free fixed appointments and free selected extras for configured employees whose busy checks are enabled. Amelia 9.9.1 also permits a fixed positive-price frontend appointment with exactly one booking/person, capacity one and native on-site payment. Paid selected extras, coupons, deposits and custom durations/pricing are refused. Adding a paid customer booking to an existing parent appointment remains refused, including native reuse of a parent with closed historical children. Amelia alone calculates and stores prices, taxes and payment totals; on-site payment records normally show zero collected and pending status even when money is owed.
+The validated busy-time guard scope includes free fixed appointments and free selected extras for configured employees whose busy checks are enabled. With Amelia 9.9.1 or 9.12, the plugin also checks paid frontend appointments of fixed duration. These require a fixed positive price, exactly one booking for one person, capacity one and native on-site payment. Paid selected extras, coupons, deposits and custom durations/pricing are refused. Adding a paid customer booking to an existing parent appointment remains refused, including native reuse of a parent with closed historical children. Amelia alone calculates and stores prices, taxes and payment totals; on-site payment records normally show zero collected and pending status even when money is owed.
 
-Customer-panel rescheduling is supported for an authenticated customer's own single approved/pending booking in a capacity-one service, without target changes or merging into another appointment. A paid booking also requires an unchanged fixed base price and exactly one canonical native on-site payment for that booking, with no package/parent/WooCommerce/online-transaction or payment-link association. No price, tax, amount collected or payment status is changed by the guard. The guard reconstructs native command authentication from the native request, checks canonical database membership and employee ownership, and fetches fresh busy times before persistence. Other actors, group/waiting/closed bookings, custom-field changes and target merges remain refused. Both paid support and customer-panel moves fail closed on other Amelia versions until their native contracts are reviewed.
+In the customer panel, an authenticated customer can change only the date or time of their own single approved or pending booking in a service with capacity one. The service, employee and location must stay the same. Bookings for someone else and merges into another appointment are excluded. A paid booking also requires an unchanged fixed base price and exactly one canonical native on-site payment for that booking, with no package/parent/WooCommerce/online-transaction or payment-link association. No price, tax, amount collected or payment status is changed by the guard. The guard reconstructs native command authentication from the native request, checks canonical database membership and employee ownership, and fetches fresh busy times before persistence. Other actors, group/waiting/closed bookings, custom-field changes and target merges remain refused. Both paid support and customer-panel moves fail closed on other Amelia versions until their native contracts are reviewed.
 
 Online payments/callbacks, recurring/package/cart and other single-booking reassignment remain outside this scope. Other paid backend creation, updates and status activation are refused; do not enable such a path assuming that a native callback will receive the frontend guard. Ordinary free whole-appointment time changes/status activation are guarded. Cancellation remains possible during a calendar outage, including for existing paid appointments. Queue cleanup for whole-appointment employee changes does not expand the supported paid/customer-panel scope. Existing online-payment attempts from before an upgrade need separate reconciliation; no callback support is added.
 
@@ -88,10 +96,10 @@ Run `php tests/run.php` from the repository root. CI runs the portable suite on 
 Build an installable package offline:
 
 ```text
-python tools/build-release.py --tag v0.5.7
+python tools/build-release.py --tag v0.5.8
 ```
 
-The builder checks the tag against the plugin header and readme stable tag. It writes `dist/hsp-calendar-connection-0.5.7.zip` plus a SHA-256 file manifest using an explicit runtime-file allowlist. The archive includes the license, contribution instructions and security policy; it excludes tests, tools, CI files, vendor dependencies and private site data. The `.distignore` file documents exclusions for other packaging tools; the Python allowlist is authoritative.
+The builder checks the tag against the plugin header and readme stable tag. It writes `dist/hsp-calendar-connection-0.5.8.zip` plus a SHA-256 file manifest using an explicit runtime-file allowlist. The archive includes the license, contribution instructions and security policy; it excludes tests, tools, CI files, vendor dependencies and private site data. The `.distignore` file documents exclusions for other packaging tools; the Python allowlist is authoritative.
 
 For each release, update the main plugin `Version` header and `HSPCC_VERSION` constant, `readme.txt` stable tag, this version notice and both changelogs; run tests and build the ZIP before publishing. The builder checks that the runtime constant matches the header. Create a matching `v<version>` tag and GitHub Release in this repository. The Release workflow checks out that tag, reruns the portable tests, verifies metadata and uploads the exact `hsp-calendar-connection-<version>.zip` asset plus its manifest. Manual workflow dispatch also requires an existing matching tag and release. Publishing a release or pushing a tag is a separate maintainer action; repository setup alone does not publish one.
 
@@ -99,7 +107,7 @@ For each release, update the main plugin `Version` header and `HSPCC_VERSION` co
 
 The employee dropdown selects whose connection is being edited. The four section tabs organize that employee's connection, routing, runtime controls and status. Connection settings opens by default; changing employees preserves the current section. Saving forms and running checks returns to the relevant section; successful discovery opens Calendar routing. Switching a tab never saves an incomplete form or contacts the calendar server.
 
-Version 0.5.7 supports fresh installations and existing connections already using current HSP settings, `busySelected` routing, version-2 queue records and `s2:`/`o2:` encrypted credentials. Historical option-name imports, configuration upgrades and old encrypted-password readers have been removed. Installing 0.5.4 alone did not rewrite old encrypted passwords; convert any remaining old credentials with that version before replacing it. Keep a private options backup and the previous ZIP for recovery.
+Version 0.5.8 supports fresh installations and existing connections already using current HSP settings, `busySelected` routing, version-2 queue records and `s2:`/`o2:` encrypted credentials. Historical option-name imports, configuration upgrades and old encrypted-password readers have been removed. Installing 0.5.4 alone did not rewrite old encrypted passwords; convert any remaining old credentials with that version before replacing it. Keep a private options backup and the previous ZIP for recovery.
 
 Install the new ZIP manually, then verify the version, employee dropdown, section tabs, calendar choices and feature state. Keep only one active plugin copy. Deactivation preserves private settings, jobs and mappings. Code rollback does not undo later calendar writes; review unresolved jobs before rollback.
 

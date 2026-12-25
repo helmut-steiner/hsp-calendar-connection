@@ -18,6 +18,8 @@ defined( 'ABSPATH' ) || exit;
  */
 final class HSPCC_Sync_Queue {
 	private const DIRTY         = 'hspcc_queue_dirty_';
+	private const RECHECK       = 'hspcc_queue_recheck_';
+	private const RECHECK_AFTER = 'hspcc_queue_recovery_cursor';
 	private const STATE         = 'hspcc_queue_state_';
 	private const LOCK          = 'hspcc_queue_lock_';
 	private const SITE          = 'hsp_calendar_site_uuid';
@@ -152,12 +154,84 @@ final class HSPCC_Sync_Queue {
 					'queuedUtc'  => time(),
 					'employeeId' => $employee_id,
 				);
-				HSP_Calendar_Connection::set_private_option( self::DIRTY . $appointment_id, $marker );
+				$saved  = self::save_marker( $appointment_id, $marker );
+				if ( ! $saved ) {
+					// Keep a separate, non-autoloaded record of the native ID.
+					// A later request re-reads Amelia, never the hook payload.
+					add_option( HSP_Calendar_Connection::option_name( self::RECHECK . $appointment_id ), $marker, '', false );
+				}
 				self::$enqueued = true;
 				self::kick();
-				return self::fresh( self::DIRTY . $appointment_id ) === $marker;
+				return $saved;
 			}
 		);
+	}
+
+	/**
+	 * Verify that the primary marker survived persistence, including option hooks.
+	 *
+	 * @param int   $id Native appointment identifier.
+	 * @param array $marker Employee-scoped dirty marker.
+	 * @return bool
+	 */
+	private static function save_marker( int $id, array $marker ): bool {
+		try {
+			HSP_Calendar_Connection::set_private_option( self::DIRTY . $id, $marker );
+			return self::fresh( self::DIRTY . $id ) === $marker;
+		} catch ( Throwable $error ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Restore missing markers before the ordinary canonical appointment scan.
+	 *
+	 * @param array $writers Currently enabled employee identifiers.
+	 * @return void
+	 */
+	private static function restore_markers( array $writers ): void {
+		$after = get_option( self::RECHECK_AFTER, '' );
+		if ( ! is_string( $after ) || ! str_starts_with( $after, self::RECHECK ) || strlen( $after ) > 191 ) {
+			$after = '';
+		}
+		$names = self::names( self::MAX_SCAN, $after, self::RECHECK );
+		if ( ! $names && '' !== $after ) {
+			$names = self::names( self::MAX_SCAN, '', self::RECHECK );
+		}
+		foreach ( $names as $name ) {
+			update_option( self::RECHECK_AFTER, $name, false );
+			$identity = self::identity_from_name( self::DIRTY . substr( $name, strlen( self::RECHECK ) ) );
+			if ( null === $identity || ! in_array( $identity['employeeId'], $writers, true ) ) {
+				continue;
+			}
+			HSP_Calendar_Connection::with_employee(
+				$identity['employeeId'],
+				static function () use ( $identity ) {
+					$id     = $identity['appointmentId'];
+					$marker = self::fresh( self::RECHECK . $id );
+					if ( ! self::recheck_valid( $marker ) ) {
+						return;
+					}
+					// An existing valid marker already forces periodic canonical
+					// reads. Never replace a newer token or a damaged record.
+					$current = self::fresh( self::DIRTY . $id );
+					if ( self::marker_valid( $current ) || ( false === $current && self::save_marker( $id, $marker ) ) ) {
+						HSP_Calendar_Connection::delete_private_option( self::RECHECK . $id );
+					}
+				}
+			);
+		}
+	}
+
+	/**
+	 * Prevent damaged recovery records from becoming new primary markers.
+	 *
+	 * @param mixed $marker Stored technical recovery record.
+	 * @return bool
+	 */
+	private static function recheck_valid( $marker ): bool {
+		return self::marker_valid( $marker ) && 3 === count( $marker ) &&
+			is_int( $marker['queuedUtc'] ?? null ) && $marker['queuedUtc'] > 0;
 	}
 
 	/**
@@ -180,6 +254,7 @@ final class HSPCC_Sync_Queue {
 		$started       = microtime( true );
 		$writes        = 0;
 		try {
+			self::restore_markers( $writers );
 			$cursor = get_option( self::CURSOR, '' );
 			if ( ! is_string( $cursor ) || ! str_starts_with( $cursor, self::DIRTY ) || strlen( $cursor ) > 191 ) {
 				$cursor = ''; }
@@ -968,16 +1043,92 @@ final class HSPCC_Sync_Queue {
 	}
 
 	/**
+	 * Walk owned keys with a bounded page size. Only a display can be truncated.
+	 *
+	 * @param string $prefix Owned option prefix.
+	 * @param bool   $complete Whether the caller requires a full migration check.
+	 * @param array  $summary Accumulated status and scan diagnostics.
+	 * @return Generator
+	 */
+	private static function scan( string $prefix, bool $complete, array &$summary ): Generator {
+		$after = '';
+		do {
+			$names = self::names( 1001, $after, $prefix );
+			if ( self::$scan_failed || in_array( $after, $names, true ) ) {
+				$summary['workerError'] = 'scan_unavailable';
+				++$summary['ambiguous'];
+				++$summary['errors'];
+				++$summary['pending'];
+				return;
+			}
+			$more = count( $names ) > 1000;
+			if ( $more ) {
+				array_pop( $names );
+			}
+			yield from $names;
+			if ( ! $complete && $more ) {
+				$summary['limited'] = true;
+				return;
+			}
+			$after = end( $names );
+		} while ( $more );
+	}
+
+	/**
+	 * Check every page for owned resources and globally ambiguous records.
+	 *
+	 * @param int $employee_id Positive canonical employee identifier.
+	 * @return bool
+	 */
+	public static function can_reconfigure( int $employee_id ): bool {
+		$queue = self::summary( $employee_id, true );
+		return $employee_id > 0 && ! $queue['managed'] && ! $queue['pending'] && ! $queue['unresolved'] &&
+			! $queue['retrying'] && ! $queue['errors'] && ! $queue['workerError'] && ! $queue['limited'];
+	}
+
+	/**
+	 * Check the independent recovery markers without scanning all appointments.
+	 *
+	 * @param int|null $employee_id Employee filter, or null for all employees.
+	 * @param bool     $complete Whether the caller needs an exhaustive check.
+	 * @return array
+	 */
+	public static function recovery_status( ?int $employee_id, bool $complete = false ): array {
+		$summary = array(
+			'rechecks'    => 0,
+			'pending'     => 0,
+			'errors'      => 0,
+			'limited'     => false,
+			'ambiguous'   => 0,
+			'workerError' => '',
+		);
+		foreach ( self::scan( self::RECHECK, $complete, $summary ) as $name ) {
+			$identity = self::identity_from_name( self::DIRTY . substr( $name, strlen( self::RECHECK ) ) );
+			if ( null === $identity || ! HSP_Calendar_Connection::with_employee(
+				$identity['employeeId'],
+				static function () use ( $identity ) {
+					return self::recheck_valid( self::fresh( self::RECHECK . $identity['appointmentId'] ) );
+				}
+			) ) {
+				++$summary['ambiguous'];
+			} elseif ( null !== $employee_id && $identity['employeeId'] !== $employee_id ) {
+				continue;
+			}
+			++$summary['rechecks'];
+			++$summary['pending'];
+			++$summary['errors'];
+		}
+		return $summary;
+	}
+
+	/**
 	 * Summarize recovery state without exposing event or customer data.
 	 *
 	 * @param int|null $employee_id Positive canonical employee identifier.
+	 * @param bool     $complete Whether this is a full migration check instead of a display.
 	 * @return array
 	 */
-	public static function summary( ?int $employee_id = null ): array {
-		$names       = self::names( 1001 );
-		$scan_failed = self::$scan_failed;
-		$states      = self::names( 1001, '', self::STATE );
-		$scan_failed = $scan_failed || self::$scan_failed;
+	public static function summary( ?int $employee_id = null, bool $complete = false ): array {
 		try {
 			$configured = false;
 			foreach ( null === $employee_id ? self::writers() : array( $employee_id ) as $candidate ) {
@@ -992,25 +1143,19 @@ final class HSPCC_Sync_Queue {
 			}
 		} catch ( Throwable $error ) {
 			$configured = false; }
-		$summary = array(
+		$summary = self::recovery_status( $employee_id, $complete ) + array(
 			'configured'   => $configured,
 			'tracked'      => 0,
 			'managed'      => 0,
 			'unresolved'   => 0,
-			'pending'      => 0,
 			'retrying'     => 0,
 			'conflicts'    => 0,
-			'errors'       => 0,
 			'nextRetryUtc' => 0,
-			'limited'      => count( $names ) > 1000 || count( $states ) > 1000,
-			'ambiguous'    => $scan_failed ? 1 : 0,
-			'workerError'  => $scan_failed ? 'scan_unavailable' :
-					( get_option( self::HEALTH, '' ) === '' ? '' : 'lock_unavailable' ),
 		);
-		if ( $scan_failed ) {
-			++$summary['pending'];
-			++$summary['errors']; }
-		foreach ( array_slice( $names, 0, 1000 ) as $name ) {
+		if ( '' === $summary['workerError'] && get_option( self::HEALTH, '' ) !== '' ) {
+			$summary['workerError'] = 'lock_unavailable';
+		}
+		foreach ( self::scan( self::DIRTY, $complete, $summary ) as $name ) {
 			$identity = self::identity_from_name( $name );
 			if ( null === $identity ) {
 				// A damaged/unassigned owned name cannot be safely attributed:
@@ -1060,7 +1205,7 @@ final class HSPCC_Sync_Queue {
 				$summary['nextRetryUtc'] = $state['nextRetryUtc'];
 			}
 		}
-		foreach ( array_slice( $states, 0, 1000 ) as $name ) {
+		foreach ( self::scan( self::STATE, $complete, $summary ) as $name ) {
 			$identity    = self::identity_from_name( self::DIRTY . substr( $name, strlen( self::STATE ) ) );
 			$marker_name = null === $identity ? '' :
 				HSP_Calendar_Connection::option_name( self::DIRTY . $identity['appointmentId'], $identity['employeeId'] );

@@ -23,7 +23,10 @@ function add_option($name, $value, $deprecated = '', $autoload = null) {
     $GLOBALS['hspcc_options'][$name] = $value;
     return true;
 }
-function update_option($name, $value, $autoload = null) { $GLOBALS['hspcc_options'][$name] = $value; }
+function update_option($name, $value, $autoload = null) {
+    if (($GLOBALS['hspcc_failed_write'] ?? '') === $name) { return false; }
+    $GLOBALS['hspcc_options'][$name] = $value;
+}
 function current_user_can($cap) { return $GLOBALS['hspcc_admin']; }
 function wp_salt($scheme) { return $GLOBALS['hspcc_salt'] . ':' . $scheme; }
 function add_settings_error(...$args) { $GLOBALS['hspcc_settings_error'] = $args[1]; }
@@ -41,6 +44,7 @@ function add_query_arg($args, $url) { return $url . '?' . http_build_query($args
 function wp_safe_redirect($url) { $GLOBALS['hspcc_redirect'] = $url; }
 function wp_die(...$args) { throw new RuntimeException('Forbidden'); }
 function wp_safe_remote_request($url, $args) {
+    if (isset($GLOBALS['hspcc_request_observer'])) { ($GLOBALS['hspcc_request_observer'])($url, $args); }
     $GLOBALS['hspcc_requests'][] = ['url' => $url, 'method' => $args['method'], 'redirection' => $args['redirection'], 'sslverify' => $args['sslverify'], 'depth' => $args['headers']['Depth'] ?? null];
     return array_shift($GLOBALS['hspcc_responses']);
 }
@@ -80,6 +84,23 @@ check(HSP_Calendar_Connection::settings_link(['existing']) === ['existing'], 'Se
 $GLOBALS['hspcc_admin'] = true;
 function response_xml($properties, $href = '/caldav/') {
     return '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>' . $href . '</d:href><d:propstat><d:prop>' . $properties . '</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>';
+}
+// Admin forms mutate state and must reject every method other than POST.
+foreach (['discover', 'select', 'check', 'runtime', 'probe', 'cleanup'] as $name) {
+    $action = 'hspcc_' . $name;
+    foreach (['GET', 'HEAD', 'DELETE', ''] as $method) {
+        $_SERVER['REQUEST_METHOD'] = $method;
+        unset($GLOBALS['hspcc_checked_nonce']);
+        try {
+            invoke_private('guard', $action);
+            check(false, 'must stop non-POST requests before dispatch');
+        } catch (RuntimeException $error) {
+            check($error->getMessage() === 'Forbidden' && !isset($GLOBALS['hspcc_checked_nonce']), 'reject wrong method before checking nonce');
+        }
+    }
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    invoke_private('guard', $action);
+    check($GLOBALS['hspcc_checked_nonce'] === $action, 'verify the nonce for this form only');
 }
 $mode = $argv[1] ?? 'unit';
 if ($mode === 'discover') {

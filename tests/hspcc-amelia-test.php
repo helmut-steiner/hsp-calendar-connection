@@ -11,10 +11,16 @@ namespace AmeliaBooking\Domain\Services\DateTime {
 namespace {
     if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
     define('ABSPATH', __DIR__ . '/');
-    define('AMELIA_VERSION', '9.9.1');
+    define('AMELIA_VERSION', $argv[1] ?? '9.9.1');
     final class HSP_Calendar_Connection {
         public static $provider = 1;
         public static $enabled = null;
+        public static $listReads = 0;
+        public static function configured_employees($feature) {
+            ++self::$listReads;
+            if ($feature !== 'blocking') { throw new RuntimeException('Unexpected feature'); }
+            return self::$enabled === null ? [self::$provider] : array_keys(array_filter(self::$enabled));
+        }
         public static function provider_id() { return self::$provider; }
         public static function blocking_enabled($id) {
             return self::$enabled === null ? $id === self::$provider : !empty(self::$enabled[$id]);
@@ -121,6 +127,16 @@ namespace {
     check($filtered['busyness'] === [], 'stale optional busyness removed');
     $otherSlots = slots([[2, 1]]);
     check(HSPCC_Amelia::filter_slots($otherSlots, $props) === $otherSlots, 'other-provider-only hints remain unchanged');
+    $manySlots = ['slots' => []];
+    for ($index = 0; $index < 100; ++$index) {
+        $time = sprintf('%02d:%02d', intdiv($index, 6), 10 * ($index % 6));
+        $manySlots['slots']['2026-11-02'][$time] = [[2, 1], [3, 1]];
+    }
+    HSP_Calendar_Connection::$listReads = 0;
+    check(HSPCC_Amelia::filter_slots($manySlots, $props) === $manySlots, 'other employees keep all display slots');
+    check(HSP_Calendar_Connection::$listReads === 1, 'one blocking registry scan for 200 rows');
+    HSPCC_Amelia::filter_slots($otherSlots, $props);
+    check(HSP_Calendar_Connection::$listReads === 2, 'next display calculation loads its own registry');
     reset_busy();
     $empty = HSPCC_Amelia::filter_slots(['slots' => [], 'duration' => 45], $props);
     check($empty['slots'] === [] && HSPCC_Busy_Time::$calls === [], 'empty hours never generate slots or requests');
@@ -312,8 +328,20 @@ namespace {
     $onsite['payment'] = ['gateway' => 'onSite', 'currency' => 'EUR'];
     $onsite['bookings'][0] = ['persons' => 1, 'duration' => 3600, 'extras' => [], 'deposit' => false];
     reset_busy();
+    if (AMELIA_VERSION === '9.12.1') {
+        refuses(static fn() => HSPCC_Amelia::before_frontend($onsite), 'unreviewed paid booking', true);
+        check(HSPCC_Amelia::filter_slots(slots([[1, 1]]), array_merge($props, ['serviceId' => 5]))['slots'] === [], 'unreviewed paid slots stay closed');
+        check(!HSPCC_Busy_Time::$calls, 'unreviewed paid flow stopped before calendar');
+        echo "PASS: unreviewed paid appointment contract refused.\n";
+        exit;
+    }
     check(HSPCC_Amelia::before_frontend($onsite) === $onsite, 'fixed paid onsite frontend payload preserved');
     check(HSPCC_Busy_Time::$calls === [[utc('2026-11-02 08:00:00'), utc('2026-11-02 09:15:00'), true]], 'paid onsite uses fresh full duration plus after buffer');
+    $separateBooker = $onsite;
+    $separateBooker['bookings'][0] += ['customerId' => 42, 'bookedById' => 43];
+    reset_busy();
+    refuses(static fn() => HSPCC_Amelia::before_frontend($separateBooker), 'third-party paid booking', true);
+    check(!HSPCC_Busy_Time::$calls, 'separate payer refused before calendar');
     reset_busy();
     check(HSPCC_Amelia::filter_slots(slots([[1, 1]]), array_merge($props, ['serviceId' => 5]))['slots'] !== [], 'fixed capacity-one paid service has display choices');
     reset_busy([[utc('2026-11-02 09:05:00'), utc('2026-11-02 09:10:00')]]);

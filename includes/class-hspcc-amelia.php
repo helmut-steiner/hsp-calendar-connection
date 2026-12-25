@@ -1,6 +1,6 @@
 <?php
 /**
- * Read-only Synology busy-time checks for Amelia 9.9.1's documented hooks.
+ * Read-only Synology busy-time checks for Amelia appointment hooks.
  * Native Amelia still owns services, working hours, bookings and notifications.
  * This adapter only removes choices or refuses a save; it never creates slots.
  * Validated scope: free fixed appointments/extras and fixed, capacity-one
@@ -104,6 +104,15 @@ final class HSPCC_Amelia {
 	}
 
 	/**
+	 * Only enable contracts checked against these exact native releases.
+	 *
+	 * @return bool
+	 */
+	private static function supports_paid_and_rescheduling() {
+		return defined( 'AMELIA_VERSION' ) && in_array( AMELIA_VERSION, array( '9.9.1', '9.12' ), true );
+	}
+
+	/**
 	 * Validate fixed service pricing and identify a paid service.
 	 *
 	 * @param array $service Native service data.
@@ -111,7 +120,7 @@ final class HSPCC_Amelia {
 	 */
 	private static function fixed_service( array $service ) {
 		$paid = ! self::zero_price( $service['price'] ?? null );
-		if ( $paid && ( ! defined( 'AMELIA_VERSION' ) || AMELIA_VERSION !== '9.9.1' ||
+		if ( $paid && ( ! self::supports_paid_and_rescheduling() ||
 			! is_numeric( $service['price'] ?? null ) || ! is_finite( (float) $service['price'] ) ||
 			(float) $service['price'] <= 0 || 1 !== self::positive_id( $service['minCapacity'] ?? null ) ||
 			1 !== self::positive_id( $service['maxCapacity'] ?? null ) ) ) {
@@ -128,6 +137,17 @@ final class HSPCC_Amelia {
 	}
 
 	/**
+	 * Amelia 9.12 may identify a separate booker who also pays for the customer.
+	 *
+	 * @param array $booking Native booking record.
+	 * @return bool
+	 */
+	private static function is_direct_booking( array $booking ) {
+		return ! isset( $booking['bookedById'] ) ||
+			self::positive_id( $booking['bookedById'] ) === self::positive_id( $booking['customerId'] ?? null );
+	}
+
+	/**
 	 * Validate one capacity-one booking for the on-site payment flow.
 	 *
 	 * @param array $service Native service data.
@@ -138,7 +158,7 @@ final class HSPCC_Amelia {
 		if ( ! is_array( $bookings ) || 1 !== count( $bookings ) ) {
 			self::unsupported_service(); }
 		$booking = reset( $bookings );
-		if ( ! is_array( $booking ) || 1 !== self::positive_id( $booking['persons'] ?? null ) ) {
+		if ( ! is_array( $booking ) || ! self::is_direct_booking( $booking ) || 1 !== self::positive_id( $booking['persons'] ?? null ) ) {
 			self::unsupported_service(); }
 		if ( isset( $booking['status'] ) && ! in_array( $booking['status'], array( 'approved', 'pending' ), true ) ) {
 			self::unsupported_service(); }
@@ -567,6 +587,14 @@ final class HSPCC_Amelia {
 				$data['slots'] = array(); }
 			return $data;
 		}
+		// Scope this snapshot to one display calculation. Save guards recheck live settings.
+		try {
+			$blocking = empty( $data['slots'] ) ? array() : array_fill_keys( HSP_Calendar_Connection::configured_employees( 'blocking' ), true );
+		} catch ( Throwable $error ) {
+			$data['slots']    = array();
+			$data['busyness'] = array();
+			return $data;
+		}
 		$tasks    = array();
 		$affected = false;
 		foreach ( $data['slots'] as $day => $times ) {
@@ -582,7 +610,7 @@ final class HSPCC_Amelia {
 						if ( ! is_array( $row ) ) {
 							throw new RuntimeException( 'Unsupported slot.' ); }
 						$provider = self::positive_id( $row['e'] ?? $row[0] ?? null );
-						if ( ! HSP_Calendar_Connection::blocking_enabled( $provider ) ) {
+						if ( ! isset( $blocking[ $provider ] ) ) {
 							continue; }
 						$affected = true;
 						$tasks[]  = HSP_Calendar_Connection::with_employee(
@@ -892,9 +920,8 @@ final class HSPCC_Amelia {
 	 * @throws RuntimeException When required native context or data cannot be validated.
 	 */
 	private static function customer_reschedule( $old_appointment, $booking, $new_start ) {
-		// This proof relies on 9.9.1's controller and customer target-change
-		// prohibition before its incomplete reschedule hook. Re-audit upgrades.
-		if ( ! defined( 'AMELIA_VERSION' ) || AMELIA_VERSION !== '9.9.1' ||
+		// The native controller must reject customer target changes before this hook.
+		if ( ! self::supports_paid_and_rescheduling() ||
 			! is_array( $old_appointment ) || ! is_array( $booking ) ) {
 			throw new RuntimeException( 'Unsupported reschedule context.' );
 		}
@@ -965,6 +992,9 @@ final class HSPCC_Amelia {
 			! in_array( $native_appointment['status'] ?? null, array( 'approved', 'pending' ), true ) ||
 			1 !== self::positive_id( $native_booking['persons'] ?? null ) || 1 !== self::positive_id( $child['persons'] ?? null ) ) {
 			throw new RuntimeException( 'Group, waiting or closed booking is unsupported.' );
+		}
+		if ( ! self::is_direct_booking( $native_booking ) || ! self::is_direct_booking( $child ) ) {
+			throw new RuntimeException( 'Third-party rescheduling is unsupported.' );
 		}
 		foreach ( array( 'providerId', 'serviceId', 'locationId' ) as $key ) {
 			if ( ( $native_appointment[ $key ] ?? null ) !== ( $old_appointment[ $key ] ?? null ) ) {

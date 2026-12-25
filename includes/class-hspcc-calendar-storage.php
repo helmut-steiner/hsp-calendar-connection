@@ -478,7 +478,10 @@ final class HSPCC_Calendar_Storage {
 		if ( 412 === $code ) {
 			$existing = self::get_owned( $job );
 			if ( $existing instanceof WP_Error ) {
-				return $existing; }
+				// The server explicitly rejected this precondition. A failed
+				// verification is a conflict, not a lost write acknowledgement.
+				return 'hspcc_storage_ownership_mismatch' === $existing->get_error_code() ? $existing : self::error( 'conflict' );
+			}
 			if ( $existing['absent'] ) {
 				return self::error( 'conflict' ); }
 			if ( self::same_fields( $job, $existing['fields'] ) ) {
@@ -545,7 +548,10 @@ final class HSPCC_Calendar_Storage {
 		}
 		$etag   = self::etag( wp_remote_retrieve_header( $response, 'etag' ) );
 		$fields = self::event_fields( wp_remote_retrieve_body( $response ) );
-		if ( '' === $etag || $fields instanceof WP_Error ) {
+		if ( $fields instanceof WP_Error ) {
+			return $fields;
+		}
+		if ( '' === $etag ) {
 			return self::error( 'response_invalid' ); }
 		if ( ( $fields['UID'] ?? null ) !== $job['uid'] || ( $fields['X-HSPCC-SITE-UUID'] ?? null ) !== $job['siteUuid'] ||
 			( $fields['X-HSPCC-APPOINTMENT-ID'] ?? null ) !== (string) $job['appointmentId'] ) {
@@ -602,7 +608,7 @@ final class HSPCC_Calendar_Storage {
 				}
 				continue;
 			}
-			if ( 2 !== $state || in_array( $name, array( 'ATTENDEE', 'ORGANIZER', 'RRULE', 'RDATE', 'EXDATE' ), true ) ) {
+			if ( 2 !== $state ) {
 				return self::error( 'response_invalid' );
 			}
 			if ( in_array(
@@ -632,6 +638,10 @@ final class HSPCC_Calendar_Storage {
 						return $value; }
 				}
 				$fields[ $name ] = $value;
+			} elseif ( ! in_array( $name, array( 'CREATED', 'LAST-MODIFIED' ), true ) || '' !== $params || null === self::utc_value( $value ) ) {
+				// A replacement PUT drops properties outside our projection.
+				// Only server-maintained timestamps can safely be regenerated.
+				return self::error( 'conflict' );
 			}
 		}
 		return 4 === $state && $version && isset( $fields['UID'] ) ? $fields : self::error( 'response_invalid' );

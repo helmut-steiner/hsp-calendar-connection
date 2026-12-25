@@ -3,7 +3,7 @@
  * Plugin Name: HSP Calendar Connection
  * Plugin URI: https://github.com/helmut-steiner/hsp-calendar-connection
  * Description: Private CalDAV busy-time checks and Amelia appointment writeback.
- * Version: 0.5.7
+ * Version: 0.5.8
  * Requires at least: 7.1.4
  * Requires PHP: 8.4
  * Author: Helmut Steiner
@@ -18,7 +18,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'HSPCC_VERSION', '0.5.7' );
+define( 'HSPCC_VERSION', '0.5.8' );
 require_once __DIR__ . '/includes/class-hspcc-updater.php';
 HSPCC_Updater::init( __FILE__ );
 
@@ -326,7 +326,7 @@ final class HSP_Calendar_Connection {
 	 * @return string Same-origin administrator URL with no unrelated query parameters.
 	 */
 	private static function settings_url( $tab, $status = '' ) {
-		$tab  = 'discovered' === $status ? 'calendars' : $tab;
+		$tab  = in_array( $status, array( 'discovered', 'incomplete' ), true ) ? 'calendars' : $tab;
 		$args = array(
 			'page'           => self::PAGE,
 			'hspcc_employee' => self::employee_id(),
@@ -406,13 +406,10 @@ final class HSP_Calendar_Connection {
 		if ( ! class_exists( 'HSPCC_Sync_Queue' ) ) {
 			return true; }
 		try {
-			$queue = HSPCC_Sync_Queue::summary( self::employee_id() ); } catch ( Throwable $error ) {
-			return false; }
-			foreach ( array( 'managed', 'unresolved', 'pending', 'retrying', 'conflicts', 'errors', 'limited', 'workerError' ) as $risk ) {
-				if ( ! empty( $queue[ $risk ] ) ) {
-					return false; }
-			}
-			return true;
+			return HSPCC_Sync_Queue::can_reconfigure( self::employee_id() );
+		} catch ( Throwable $error ) {
+			return false;
+		}
 	}
 
 	/**
@@ -451,9 +448,25 @@ final class HSP_Calendar_Connection {
 			add_settings_error( self::GROUP, 'new_origin', esc_html__( 'Enter the password for the new CalDAV server. A saved password is never forwarded automatically to a different server.', 'hsp-calendar-connection' ) );
 			return $old;
 		}
-		if ( '' !== $password && self::private_option( self::PROBE, false ) ) {
-			add_settings_error( self::GROUP, 'probe', esc_html__( 'Remove the temporary test event before replacing the saved password.', 'hsp-calendar-connection' ) );
-			return $old;
+		$probe = self::private_option( self::PROBE, false );
+		if ( '' !== $password && $probe ) {
+			// A pending test binds recovery to the same employee, account and
+			// destination. Check replacement credentials without modifying it.
+			$discovery = self::discovery();
+			$key       = $discovery['writeSelected'] ?? '';
+			$url       = $discovery['calendars'][ $key ]['url'] ?? $discovery['writeRecoveryUrl'] ?? '';
+			if ( $changed || ! is_string( $url ) || ! self::allowed_url( $url ) || hash( 'sha256', $url ) !== $key ||
+				( $probe['intent']['calendarKey'] ?? null ) !== $key ) {
+				add_settings_error( self::GROUP, 'probe', esc_html__( 'Remove the temporary test event before replacing the saved password.', 'hsp-calendar-connection' ) );
+				return $old;
+			}
+			$check = self::propfind( $url, '<d:resourcetype/>', 0, $user, $password );
+			if ( is_wp_error( $check ) || 1 !== $check->query( '/d:multistatus/d:response' )->length ||
+				! $check->query( '/d:multistatus/d:response/d:propstat[contains(d:status, " 200 ")]/d:prop/d:resourcetype/c:calendar' )->length ||
+				self::href( $check, '/d:multistatus/d:response/d:href', $url ) !== $url ) {
+				add_settings_error( self::GROUP, 'authentication', esc_html__( 'The server rejected authentication or access. Check the CalDAV credentials.', 'hsp-calendar-connection' ) );
+				return $old;
+			}
 		}
 		$secret = isset( $old['secret'] ) && is_string( $old['secret'] ) ? $old['secret'] : '';
 		if ( '' !== $password ) {
@@ -465,6 +478,10 @@ final class HSP_Calendar_Connection {
 		}
 		if ( '' === $secret ) {
 			add_settings_error( self::GROUP, 'password', esc_html__( 'Enter the CalDAV password for the initial connection.', 'hsp-calendar-connection' ) );
+			return $old;
+		}
+		if ( ! $changed && ( $old['secret'] ?? '' ) !== $secret && ! self::save_gate( self::WRITING, false ) ) {
+			add_settings_error( self::GROUP, 'runtime', esc_html__( 'Runtime settings could not be saved.', 'hsp-calendar-connection' ) );
 			return $old;
 		}
 		// A blank password retains the existing encrypted secret; plaintext is never stored.
@@ -486,10 +503,14 @@ final class HSP_Calendar_Connection {
 			if ( $discovery ) {
 				$discovery['fingerprint'] = self::fingerprint( self::$sanitized );
 				self::set_private_option( self::DISCOVERY, $discovery, false );
+				if ( self::private_option( self::DISCOVERY ) !== $discovery ) {
+					self::$sanitized = null;
+					add_settings_error( self::GROUP, 'runtime', esc_html__( 'Runtime settings could not be saved.', 'hsp-calendar-connection' ) );
+					return $old;
+				}
 			}
 			self::delete_private_option( self::HEALTH );
 			self::delete_private_option( self::WRITE_HEALTH );
-			self::set_private_option( self::WRITING, false, false );
 		}
 		HSPCC_Employee_Context::remember( $provider );
 		return self::$sanitized;
@@ -635,7 +656,7 @@ final class HSP_Calendar_Connection {
 		$calendar  = $discovery['calendars'][ $key ] ?? null;
 		$selected  = self::provider_id() > 0 && is_string( $key ) && '' !== $key && $calendar && self::allowed_url( $calendar['url'] ?? '' );
 		return array(
-			'ready'       => $selected && in_array( self::private_option( self::WRITING, false ), array( true, 1, '1' ), true ),
+			'ready'       => $selected && ! self::private_option( self::PROBE, false ) && in_array( self::private_option( self::WRITING, false ), array( true, 1, '1' ), true ),
 			'selected'    => (bool) $selected,
 			'calendarKey' => is_string( $key ) ? $key : '',
 		);
@@ -877,10 +898,11 @@ final class HSP_Calendar_Connection {
 		if ( is_wp_error( $intent ) ) {
 			return $intent; }
 		$state = array(
-			'intent'    => $intent,
-			'created'   => false,
-			'updated'   => false,
-			'checkedAt' => $stamp,
+			'intent'      => $intent,
+			'created'     => false,
+			'updated'     => false,
+			'checkedAt'   => $stamp,
+			'fingerprint' => self::fingerprint( self::credentials() ),
 		);
 		self::set_private_option( self::PROBE, $state, false );
 		if ( self::private_option( self::PROBE, array() ) !== $state ) {
@@ -977,8 +999,17 @@ final class HSP_Calendar_Connection {
 				if ( is_wp_error( $result ) ) {
 					return $result; }
 			}
+			// Cleanup is allowed after password rotation, but old create and
+			// update receipts do not certify the newly supplied credentials.
+			$passed = ! empty( $state['created'] ) && ! empty( $state['updated'] ) &&
+				self::fingerprint( self::credentials() ) === ( $state['fingerprint'] ?? null );
+			if ( ! $passed && ! self::save_gate( self::WRITING, false ) ) {
+				return new WP_Error( 'hspcc_probe_persistence' );
+			}
 			self::delete_private_option( self::PROBE );
-			$passed = ! empty( $state['created'] ) && ! empty( $state['updated'] );
+			if ( self::private_option( self::PROBE, false ) ) {
+				return new WP_Error( 'hspcc_probe_persistence' );
+			}
 			self::set_private_option(
 				self::WRITE_HEALTH,
 				array(
@@ -1120,7 +1151,11 @@ final class HSP_Calendar_Connection {
 	 */
 	private static function guard( $action ) {
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( esc_html__( 'Forbidden.', 'hsp-calendar-connection' ), '', array( 'response' => 403 ) ); }
+			wp_die( esc_html__( 'Forbidden.', 'hsp-calendar-connection' ), '', array( 'response' => 403 ) );
+		}
+		if ( ! isset( $_SERVER['REQUEST_METHOD'] ) || 'POST' !== $_SERVER['REQUEST_METHOD'] ) {
+			wp_die( esc_html__( 'Forbidden.', 'hsp-calendar-connection' ), '', array( 'response' => 405 ) );
+		}
 		check_admin_referer( $action );
 	}
 
@@ -1197,21 +1232,54 @@ final class HSP_Calendar_Connection {
 				if ( count( $calendars ) > 256 ) {
 					self::finish( 'xml' ); }
 			}
-			$previous = self::discovery();
-			self::set_private_option(
-				self::DISCOVERY,
-				array(
-					'fingerprint'   => self::fingerprint( $credentials ),
-					'checkedAt'     => time(),
-					'calendars'     => $calendars,
-					'busySelected'  => array_values( array_intersect( array_keys( $calendars ), $previous['busySelected'] ?? array() ) ),
-					'writeSelected' => isset( $calendars[ $previous['writeSelected'] ?? '' ] ) ? $previous['writeSelected'] : '',
-				),
-				false
-			);
-			self::finish( $calendars ? 'discovered' : 'empty' );
+			self::finish( self::refresh_discovery( $credentials, $calendars ) );
 		} catch ( Throwable $e ) {
 			self::finish( 'credentials' ); }
+	}
+
+	/**
+	 * Refresh the inventory without changing the administrator's routing choices.
+	 *
+	 * @param array $credentials Credentials used to read this inventory.
+	 * @param array $calendars Calendars returned by the discovery request.
+	 * @return string Administrator notice key.
+	 */
+	private static function refresh_discovery( array $credentials, array $calendars ): string {
+		$previous = self::discovery();
+		// Only select() changes the chosen keys. Missing required calendars
+		// invalidate source_keys() or write_configuration() until rediscovered.
+		$inventory = array(
+			'fingerprint'   => self::fingerprint( $credentials ),
+			'checkedAt'     => time(),
+			'calendars'     => $calendars,
+			'busySelected'  => $previous['busySelected'] ?? array(),
+			'writeSelected' => $previous['writeSelected'] ?? '',
+		);
+		$key       = $inventory['writeSelected'];
+		if ( '' !== $key && ! isset( $calendars[ $key ] ) && self::private_option( self::PROBE, false ) ) {
+			// A temporary omission must not make it impossible to authenticate
+			// again. This URL is for credential verification only, never writes.
+			$inventory['writeRecoveryUrl'] = $previous['calendars'][ $key ]['url'] ?? $previous['writeRecoveryUrl'] ?? '';
+		}
+		self::set_private_option( self::DISCOVERY, $inventory );
+		if ( self::discovery() !== $inventory ) {
+			return 'runtime';
+		}
+		if ( self::missing_selection( $inventory ) ) {
+			return 'incomplete';
+		}
+		return $calendars ? 'discovered' : 'empty';
+	}
+
+	/**
+	 * Check whether any mandatory source or the chosen destination is missing.
+	 *
+	 * @param array $discovery Current employee's validated inventory.
+	 * @return bool
+	 */
+	private static function missing_selection( array $discovery ): bool {
+		return ( ! empty( $discovery['busySelected'] ) && ! self::source_keys() ) ||
+			( ! empty( $discovery['writeSelected'] ) && ! self::write_configuration()['selected'] );
 	}
 
 	/**
@@ -1243,17 +1311,12 @@ final class HSP_Calendar_Connection {
 		} catch ( Throwable $e ) {
 			self::finish( 'timezone' ); }
 		// Destination migration is a separate operation once owned appointments exist.
-		if ( ( $discovery['writeSelected'] ?? '' ) !== $write && class_exists( 'HSPCC_Sync_Queue' ) ) {
-			if ( self::private_option( self::PROBE, false ) ) {
-				self::finish( 'migration' ); }
-			$queue = HSPCC_Sync_Queue::summary( self::employee_id() );
-			foreach ( array( 'managed', 'pending', 'retrying', 'conflicts', 'errors', 'limited', 'workerError' ) as $risk ) {
-				if ( ! empty( $queue[ $risk ] ) ) {
-					self::finish( 'migration' ); }
-			}
+		if ( ( $discovery['writeSelected'] ?? '' ) !== $write && ! self::can_reconfigure() ) {
+			self::finish( 'migration' );
 		}
 		$discovery['busySelected'] = array_values( array_unique( $busy ) );
 		if ( ( $discovery['writeSelected'] ?? '' ) !== $write ) {
+			unset( $discovery['writeRecoveryUrl'] );
 			self::set_private_option( self::WRITING, false, false );
 			self::delete_private_option( self::WRITE_HEALTH );
 		}
@@ -1298,13 +1361,27 @@ final class HSP_Calendar_Connection {
 	public static function configure_runtime( $blocking, $writing ) {
 		if ( ! current_user_can( 'manage_options' ) || ! is_bool( $blocking ) || ! is_bool( $writing ) ) {
 			return new WP_Error( 'runtime' ); }
-		self::set_private_option( self::BLOCKING, false, false );
-		self::set_private_option( self::WRITING, false, false );
+		// Explicit opt-outs take effect even if the other feature cannot
+		// start. Never lower a requested busy guard during a network check.
+		$disabled = true;
+		if ( ! $blocking ) {
+			$disabled = self::save_gate( self::BLOCKING, false );
+		}
+		if ( ! $writing ) {
+			$disabled = self::save_gate( self::WRITING, false ) && $disabled;
+		}
+		if ( ! $disabled ) {
+			return new WP_Error( 'runtime' );
+		}
 		if ( ! $blocking && ! $writing ) {
 			return true; }
 		if ( self::provider_id() < 1 || ! self::source_keys() ) {
 			return new WP_Error( 'selection' ); }
 		if ( $writing && ! self::write_verified() ) {
+			// A stale or missing proof must never authorize writes.
+			if ( ! self::save_gate( self::WRITING, false ) ) {
+				return new WP_Error( 'runtime' );
+			}
 			return new WP_Error( 'write_test' ); }
 		if ( $blocking ) {
 			$start  = time();
@@ -1312,9 +1389,26 @@ final class HSP_Calendar_Connection {
 			if ( is_wp_error( $result ) ) {
 				return new WP_Error( 'busy_error' ); }
 		}
-		self::set_private_option( self::BLOCKING, $blocking, false );
-		self::set_private_option( self::WRITING, $writing, false );
+		if ( $blocking && ! self::save_gate( self::BLOCKING, true ) ) {
+			return new WP_Error( 'runtime' );
+		}
+		if ( $writing && ! self::save_gate( self::WRITING, true ) ) {
+			return new WP_Error( 'runtime' );
+		}
 		return true;
+	}
+
+	/**
+	 * Confirm the stored gate, since update_option also returns false for unchanged values.
+	 *
+	 * @param string $option Employee-scoped runtime option.
+	 * @param bool   $enabled Desired value.
+	 * @return bool
+	 */
+	private static function save_gate( string $option, bool $enabled ): bool {
+		self::set_private_option( $option, $enabled );
+		$stored = in_array( self::private_option( $option ), array( true, 1, '1' ), true );
+		return $stored === $enabled;
 	}
 
 	/**
@@ -1348,6 +1442,9 @@ final class HSP_Calendar_Connection {
 	public static function clean_probe() {
 		self::guard( 'hspcc_cleanup' );
 		$result = self::cleanup_write_probe();
+		if ( ! is_wp_error( $result ) && empty( $result['createAndUpdateVerified'] ) ) {
+			self::finish( 'write_test' );
+		}
 		self::finish( is_wp_error( $result ) ? 'cleanup_error' : 'probe_cleaned' );
 	}
 
@@ -1448,6 +1545,9 @@ final class HSP_Calendar_Connection {
 			echo '</p>';
 		}
 		settings_errors( self::GROUP );
+		if ( self::missing_selection( $discovery ) ) {
+			echo '<div class="notice notice-warning"><p>' . esc_html__( 'Some selected calendars are unavailable. Your choices are saved. Check access and discover calendars again.', 'hsp-calendar-connection' ) . '</p></div>';
+		}
 		if ( isset( $messages[ $status ] ) ) {
 			echo '<div class="notice notice-info"><p>' . esc_html( $messages[ $status ] ) . '</p></div>';
 		}
@@ -1522,7 +1622,7 @@ final class HSP_Calendar_Connection {
 		wp_nonce_field( 'hspcc_select' );
 		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fixed hidden fields with an integer employee ID and an escaped allowlisted section.
 		echo self::employee_input();
-		$busy_keys = self::source_keys();
+		$busy_keys = is_array( $discovery['busySelected'] ?? null ) ? $discovery['busySelected'] : array();
 		echo '<fieldset><legend><strong>' . esc_html__( 'Read busy times from', 'hsp-calendar-connection' ) . '</strong></legend><p>' . esc_html__( 'Choose one or more calendars, up to ten.', 'hsp-calendar-connection' ) . '</p>';
 		foreach ( $discovery['calendars'] as $key => $calendar ) {
 			echo '<label><input type="checkbox" name="busy_calendars[]" value="' . esc_attr( $key ) . '"' .
@@ -1562,6 +1662,9 @@ final class HSP_Calendar_Connection {
 			/* translators: 1: Pending job count, 2: Retrying job count, 3: Conflict count. */
 			printf( esc_html__( 'Appointment sync: %1$d pending, %2$d retrying, %3$d conflicts.', 'hsp-calendar-connection' ), (int) ( $queue['pending'] ?? 0 ), (int) ( $queue['retrying'] ?? 0 ), (int) ( $queue['conflicts'] ?? 0 ) );
 			echo '</p>';
+			if ( $queue['limited'] ) {
+				echo '<p>' . esc_html__( 'These counts cover only the first 1,000 entries across all employees.', 'hsp-calendar-connection' ) . '</p>';
+			}
 			if ( ! empty( $queue['workerError'] ) || ! empty( $queue['errors'] ) ) {
 				echo '<p>' . esc_html__( 'Some appointment entries need attention. Saved jobs are retained for recovery.', 'hsp-calendar-connection' ) . '</p>'; }
 		}
@@ -1595,6 +1698,12 @@ final class HSP_Calendar_Connection {
 	 * @return void No return value.
 	 */
 	private static function render_status( array $connection ) {
+		$queue = HSPCC_Sync_Queue::recovery_status( self::employee_id() );
+		if ( $queue['rechecks'] ) {
+			echo '<p><strong>' . esc_html__( 'Some appointments could not be queued. Automatic recovery is pending.', 'hsp-calendar-connection' ) . '</strong></p>';
+		} elseif ( $queue['workerError'] || $queue['limited'] ) {
+			echo '<p>' . esc_html__( 'Some appointment entries need attention. Saved jobs are retained for recovery.', 'hsp-calendar-connection' ) . '</p>';
+		}
 		if ( ! $connection['configured'] ) {
 			echo '<p>' . esc_html__( 'Save a connection and discover calendars first.', 'hsp-calendar-connection' ) . '</p>';
 		}
@@ -1602,7 +1711,7 @@ final class HSP_Calendar_Connection {
 		echo '<p>' . esc_html__( 'The checked calendars block availability. A separate destination receives Amelia appointment entries when storage is enabled. Slot displays may use a validated result for up to 60 seconds; appointments receive a fresh availability check before saving.', 'hsp-calendar-connection' ) . '</p>';
 		echo '<p>' . esc_html__( 'If the destination is also checked, this employee’s managed entries are excluded from their external busy periods; Amelia checks those appointments itself. Other employees’ entries remain busy.', 'hsp-calendar-connection' ) . '</p>';
 		echo '<p>' . esc_html__( 'Working hours and public booking availability are managed separately in Amelia.', 'hsp-calendar-connection' ) . '</p>';
-		echo '<p>' . esc_html__( 'Supported on Amelia 9.9.1: individual fixed-duration free appointments and capacity-one fixed-price appointments with on-site payment. Customer rescheduling requires the same service, employee and location. Online payments, packages, recurring appointments and other reassignment flows are not supported.', 'hsp-calendar-connection' ) . '</p>';
+		echo '<p>' . esc_html__( 'With Amelia 9.9.1 and 9.12, this plugin supports individual appointments of fixed duration, either free or at a fixed price payable on site. Customers can reschedule only their own booking with the same service, employee and location. Bookings for others, online payments, packages, recurring appointments and reassignments are unsupported.', 'hsp-calendar-connection' ) . '</p>';
 		if ( $connection['checkedAt'] ) {
 			echo '<p>';
 			/* translators: %s: Date and time of the last availability check. */
